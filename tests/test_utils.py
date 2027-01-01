@@ -9,7 +9,9 @@ import polib
 import pytest
 
 from jupyterlab_translate.utils import _extract_schema_strings
+from jupyterlab_translate.utils import _merge_pot_metadata
 from jupyterlab_translate.utils import create_catalog
+from jupyterlab_translate.utils import remove_duplicates
 
 
 @pytest.fixture
@@ -93,3 +95,54 @@ def test_extract_from_settings():
         ("example.json", "/properties/editorConfig/title")
     ]
     assert entries["Text Editor Indentation"]["msgctxt"] == "menu"
+
+
+def test_merge_pot_metadata_preserves_existing_header_fields():
+    existing = {
+        "Project-Id-Version": "dummy_pkg 0.0.1",
+        "Language": "en",
+        "Plural-Forms": "nplurals=2; plural=(n != 1);",
+    }
+    fresh = {
+        "Project-Id-Version": "dummy_pkg 0.1.0",
+        "MIME-Version": "1.0",
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Transfer-Encoding": "8bit",
+    }
+
+    merged = _merge_pot_metadata(existing, fresh)
+
+    # Managed fields come from the fresh extraction...
+    assert merged["Project-Id-Version"] == "dummy_pkg 0.1.0"
+    # ...while other existing header fields survive.
+    assert merged["Language"] == "en"
+    assert merged["Plural-Forms"] == "nplurals=2; plural=(n != 1);"
+
+
+def test_remove_duplicates_preserves_pot_header(tmp_path):
+    pot_path = tmp_path / "dummy_pkg.pot"
+    pot = polib.POFile(wrapwidth=100000)
+    pot.metadata = {
+        "Project-Id-Version": "dummy_pkg 0.0.1",
+        "Language": "en",
+        "Plural-Forms": "nplurals=2; plural=(n != 1);",
+    }
+    pot.append(polib.POEntry(msgid="Hello", occurrences=[("src/a.ts", "1")]))
+    pot.append(polib.POEntry(msgid="Hello", occurrences=[("src/b.ts", "2")]))
+    pot.save(str(pot_path))
+
+    remove_duplicates(
+        pot_path,
+        {
+            "Project-Id-Version": "dummy_pkg 0.1.0",
+            "MIME-Version": "1.0",
+            "Content-Type": "text/plain; charset=utf-8",
+            "Content-Transfer-Encoding": "8bit",
+        },
+    )
+
+    result = polib.pofile(str(pot_path), wrapwidth=100000)
+    assert len(result) == 1
+    assert result.metadata["Project-Id-Version"] == "dummy_pkg 0.1.0"
+    assert result.metadata["Language"] == "en"
+    assert result.metadata["Plural-Forms"] == "nplurals=2; plural=(n != 1);"
