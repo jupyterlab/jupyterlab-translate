@@ -500,6 +500,36 @@ def fix_location(
     return pot.metadata.copy()
 
 
+_MANAGED_POT_METADATA_KEYS = [
+    "Project-Id-Version",
+    "MIME-Version",
+    "Content-Type",
+    "Content-Transfer-Encoding",
+]
+
+
+def _merge_pot_metadata(
+    existing: Dict[str, str], fresh: Dict[str, str]
+) -> Dict[str, str]:
+    """Merge POT header metadata without dropping existing fields.
+
+    Freshly extracted values win for the managed keys; every other field
+    already present in the existing header (e.g. ``Language`` or
+    ``Plural-Forms``) is preserved, and fresh fields fill any gaps.
+    """
+    merged: Dict[str, str] = {}
+    for key in _MANAGED_POT_METADATA_KEYS:
+        if key in fresh:
+            merged[key] = fresh[key]
+        elif key in existing:
+            merged[key] = existing[key]
+    for key, value in existing.items():
+        merged.setdefault(key, value)
+    for key, value in fresh.items():
+        merged.setdefault(key, value)
+    return merged
+
+
 def remove_duplicates(pot_path: Path, metadata: Dict[str, str]) -> None:
     """
     Remove duplicate strings in POT file
@@ -550,17 +580,7 @@ def remove_duplicates(pot_path: Path, metadata: Dict[str, str]) -> None:
         entries[key] = [entry]
 
     po = polib.POFile(wrapwidth=100000)
-    keys = [
-        "Project-Id-Version",
-        "MIME-Version",
-        "Content-Type",
-        "Content-Transfer-Encoding",
-    ]
-    new_metadata = {}
-    for key in keys:
-        new_metadata[key] = metadata[key]
-
-    po.metadata = new_metadata
+    po.metadata = _merge_pot_metadata(pot.metadata, metadata)
     for item in sorted(entries, key=lambda x: entries[x][0].occurrences):
         po.append(entries[item][0])
 
@@ -604,6 +624,10 @@ def create_catalog(
         metadata = fix_location(str(repo_root_dir), tmp_pot, append_entries)
 
         if merge and pot_path.exists():
+            existing_metadata = polib.pofile(
+                str(pot_path), wrapwidth=100000, check_for_duplicates=False
+            ).metadata
+            metadata = _merge_pot_metadata(existing_metadata, metadata)
             orig = tmp_path / "orig.pot"
             final_pot = tmp_path / "out.pot"
             shutil.copyfile(pot_path, orig)
